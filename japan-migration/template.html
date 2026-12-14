@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>移住マップ</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  #map { background: #fff; }
+  #panel { position: absolute; z-index: 1000; top: 10px; right: 10px; background: #fff; padding: 10px 14px;
+           border-radius: 6px; box-shadow: 0 1px 6px #0004; font: 13px/1.6 sans-serif; width: 270px; max-height: 94vh; overflow: auto; }
+  #panel h1 { font-size: 15px; margin: 0 0 6px; }
+  #panel h2 { font-size: 12px; margin: 10px 0 2px; color: #555; border-top: 1px solid #ddd; padding-top: 6px; }
+  .sw { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+  .lbl { background: none; border: 0; box-shadow: none; padding: 0; font: bold 11px sans-serif; color: #111; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+  .out { color: #888; }
+  #hover { position: absolute; z-index: 1000; top: 10px; left: 56px; background: #fff; padding: 10px 16px; border-radius: 6px;
+           box-shadow: 0 1px 8px #0005; font: 14px/1.5 sans-serif; min-width: 270px; }
+  #hover .hint { color: #888; font-size: 12px; }
+  #hover .nm { font-size: 20px; font-weight: bold; }
+  #hover .tag { display: inline-block; font-size: 12px; padding: 0 8px; border-radius: 9px; margin-left: 8px; vertical-align: 3px; color: #fff; }
+  #hover .big { font-size: 24px; font-weight: bold; }
+  #hover .row { display: flex; gap: 18px; margin-top: 2px; }
+  #hover small { color: #666; }
+  .pref { background: none; border: 0; box-shadow: none; padding: 0; font: bold 12px sans-serif; color: #345; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>移住マップ</h1>
+  <h2>候補から外す条件(チェックで有効)</h2>
+  <label><input type="checkbox" id="fSnow" checked> 豪雪地帯を除外 <span class="out" id="oSnow"></span></label><br>
+  <label><input type="checkbox" id="fRent" checked> 家賃の上限 <b id="limv"></b> <span class="out" id="oRent"></span></label>
+  <input type="range" id="lim" min="25000" max="90000" step="500" value="40000" style="width:100%"><br>
+  <label><input type="checkbox" id="fPop" checked> 人口の下限 <b id="popv"></b> <span class="out" id="oPop"></span></label>
+  <input type="range" id="pop" min="0" max="200000" step="5000" value="30000" style="width:100%"><br>
+  <label><input type="checkbox" id="fDen" checked> 人口密度の下限 <b id="denv"></b> <span class="out" id="oDen"></span></label>
+  <input type="range" id="den" min="0" max="2000" step="50" value="100" style="width:100%">
+  <h2>加点(あれば+1点。目安はOSM登録数)</h2>
+  <label><input type="checkbox" id="aOn" checked> ♨ 温泉</label>
+  <label><input type="checkbox" id="aG" checked> 🛒 大型スーパー</label>
+  <label><input type="checkbox" id="aD" checked> 🏬 百貨店・モール</label><br>
+  <label>加点の最低点 <select id="minScore"><option value="0">指定なし</option><option value="1">1点以上</option><option value="2">2点以上</option><option value="3">3点</option></select></label>
+  <span class="out" id="oScore"></span><br>
+  <small class="out">OpenStreetMapの登録に基づく目安。登録が少ない地域は「なし」でも実在し得ます。点数が高い候補は紫の太枠で強調</small>
+  <h2>候補の色分け</h2>
+  <label><input type="radio" name="mode" value="m" checked> 家賃(月額)</label>
+  <label><input type="radio" name="mode" value="u"> ㎡単価</label>
+  <div id="legend" style="margin-top:4px"></div>
+  <h2>絞り込み結果</h2>
+  <div id="funnel"></div>
+  <h2>上位候補(加点→家賃の安い順)</h2>
+  <div id="top"></div>
+  <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:#555">出典と注意</summary>
+  <div style="font-size:11px;color:#555;line-height:1.5">
+  <b>出典</b><br>
+  境界・豪雪地帯: 国土数値情報(国土交通省 N03・A22)<br>
+  家賃: 令和5年住宅・土地統計調査、人口: 令和2年国勢調査(総務省統計局、e-Stat)<br>
+  温泉・店舗: © OpenStreetMap contributors(ODbL)<br>
+  <b>注意</b><br>
+  家賃は市区町村ごとの借家全体(公営・UR・社宅を含む)の平均で、駅近などの違いは反映していません。
+  温泉・大型スーパー・百貨店は OpenStreetMap の登録に基づく目安で、「なし」は存在しないことを意味しません。
+  個人の調べもの用で、正確性は保証しません。<br>
+  このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。
+  </div></details>
+</div>
+<div id="hover"><div class="hint">地図にカーソルを合わせると、ここに詳細が出ます</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<script>
+const topo = __TOPO__;
+const LABEL = { 0: "豪雪地帯の指定なし", 1: "豪雪地帯", 2: "特別豪雪地帯" };
+const RAMP = ["#1a9850", "#91cf60", "#d9ef8b", "#fdae61", "#f46d43"]; // 安い→高い
+const NODATA = "#b9a6d6", OUT = "#e4e4e4";
+const feats = topo.objects.m.geometries.map(g => g.properties);
+const map = L.map("map", { preferCanvas: true, zoomSnap: 0.25, attributionControl: false })
+  .fitBounds([[31, 129], [45.7, 146]]);
+const $ = id => document.getElementById(id);
+const mode = () => document.querySelector("input[name=mode]:checked").value;
+const yen = n => (n == null ? "データなし" : n.toLocaleString() + "円");
+const lim = () => +$("lim").value;
+
+// 候補判定。除外理由を返す(null=候補)。家賃データなしは落とさず「要確認」として残す
+const score = p => ($("aOn").checked && p.o > 0) + ($("aG").checked && p.g > 0) + ($("aD").checked && p.dp > 0);
+const icons = p => ($("aOn").checked && p.o ? "♨" : "") + ($("aG").checked && p.g ? "🛒" : "") + ($("aD").checked && p.dp ? "🏬" : "");
+const reason = p => p.x ? "terr" : ($("fSnow").checked && p.s > 0) ? "snow"
+  : ($("fRent").checked && p.m != null && p.m > lim()) ? "rent"
+  : ($("fPop").checked && p.q != null && p.q < +$("pop").value) ? "pop"
+  : ($("fDen").checked && p.d != null && p.d < +$("den").value) ? "den"
+  : (score(p) < +$("minScore").value) ? "score" : null;
+let cuts = [];
+const bin = x => cuts.filter(c => x >= c).length;
+
+// 店名・施設名を最大6件まで表示(登録件数と名前付きの件数がずれるので「他N件」で補う)
+const names = (label, n, list) => `<div style="max-width:300px"><small>${label}</small> `
+  + (n ? list.slice(0, 6).join("、") + (n > Math.min(list.length, 6) ? ` 他${n - Math.min(list.length, 6)}件` : "") : '<span class="out">登録なし</span>') + "</div>";
+function style(f) {
+  const p = f.properties, k = mode();
+  if (reason(p)) return { color: "#fff", weight: 0.3, fillColor: OUT, fillOpacity: 0.7 };
+  const sc = score(p);
+  return { color: sc ? "#6a2c91" : "#fff", weight: sc ? 1 + sc * 1.2 : 0.4, fillOpacity: 0.95, fillColor: p[k] == null ? NODATA : RAMP[bin(p[k])] };
+}
+const layer = L.geoJSON(topojson.feature(topo, topo.objects.m), {
+  style,
+  onEachFeature: (f, l) => l.on("mouseover", () => {
+    const p = f.properties, r = reason(p);
+    $("hover").innerHTML = `<div><span class="nm">${p.p} ${p.n}</span>`
+      + `<span class="tag" style="background:${r ? "#999" : "#1a9850"}">${r ? "候補外: " + { snow: "豪雪", rent: "家賃", pop: "人口少", den: "密度低", score: "加点不足", terr: "北方領土" }[r] : "候補"}</span></div>`
+      + `<div class="row"><div><small>家賃(月額)</small><br><span class="big">${p.m == null ? "—" : p.m.toLocaleString() + "円"}</span></div>`
+      + `<div><small>㎡単価</small><br><span class="big">${p.u == null ? "—" : p.u.toLocaleString() + "円"}</span></div></div>`
+      + `<div><small>人口</small> ${p.q == null ? "—" : p.q.toLocaleString() + "人"} <small>密度</small> ${p.d == null ? "—" : p.d.toLocaleString() + "人/km²"}</div>`
+      + `<div><small>加点 ${score(p)}点</small></div>`
+      + names("♨温泉", p.o, p.on) + names("🛒大型スーパー", p.g, p.gn) + names("🏬百貨店・モール", p.dp, p.dn)
+      + `<div><small>${LABEL[p.s]}(指定区域 市域の${p.r}%)</small></div>`;
+  }),
+}).addTo(map);
+L.geoJSON(topojson.mesh(topo, topo.objects.m, (a, b) => a.properties.p !== b.properties.p),
+  { style: { color: "#333", weight: 1.2, fill: false }, interactive: false }).addTo(map);
+
+// 拡大したとき、候補の家賃を地図上に直接表示
+const labels = L.layerGroup().addTo(map);
+function drawLabels() {
+  labels.clearLayers();
+  if (map.getZoom() < 6) return;
+  const bd = map.getBounds(), k = mode();
+  layer.eachLayer(l => {
+    const p = l.feature.properties;
+    if (reason(p) || p[k] == null || !bd.intersects(l.getBounds())) return;
+    const c = l.getBounds().getCenter();
+    labels.addLayer(L.tooltip({ permanent: true, direction: "center", className: "lbl" })
+      .setContent(k === "m" ? (p.m / 10000).toFixed(1) + "万" + icons(p) : String(p.u) + icons(p)).setLatLng(c));
+  });
+}
+const prefLabels = L.layerGroup().addTo(map);
+topo.prefs.forEach(q => prefLabels.addLayer(L.tooltip({ permanent: true, direction: "center", className: "pref" })
+  .setContent(q.n).setLatLng([q.y, q.x])));
+map.on("moveend", drawLabels);
+
+function refresh() {
+  const k = mode(), on = feats.filter(p => !reason(p));
+  const total = feats.filter(p => !p.x).length;
+  const vals = on.map(p => p[k]).filter(x => x != null).sort((a, b) => a - b);
+  cuts = [1, 2, 3, 4].map(i => vals[Math.floor(vals.length * i / 5)]);
+  layer.setStyle(style);
+  $("limv").textContent = lim().toLocaleString() + "円";
+  const sw = c => `<span class="sw" style="background:${c}"></span>`;
+  const names = ["〜" + cuts[0], cuts[0] + "〜", cuts[1] + "〜", cuts[2] + "〜", cuts[3] + "〜"];
+  $("legend").innerHTML = RAMP.map((c, i) => `${sw(c)}${names[i]}円 <b>${on.filter(p => p[k] != null && bin(p[k]) === i).length}件</b><br>`).join("")
+    + `${sw(NODATA)}家賃データなし(要確認) <b>${on.filter(p => p[k] == null).length}件</b><br>${sw(OUT)}<span class="out">候補外</span>`;
+  const snowOut = $("fSnow").checked ? feats.filter(p => !p.x && p.s > 0).length : 0;
+  const rentOut = feats.filter(p => reason(p) === "rent").length;
+  const cnt = r => feats.filter(p => reason(p) === r).length;
+  $("popv").textContent = (+$("pop").value).toLocaleString() + "人"; $("denv").textContent = (+$("den").value).toLocaleString() + "人/km²";
+  $("oSnow").textContent = snowOut + "件除外"; $("oRent").textContent = rentOut + "件除外";
+  $("oScore").textContent = cnt("score") + "件除外";
+  $("oPop").textContent = cnt("pop") + "件除外"; $("oDen").textContent = cnt("den") + "件除外";
+  $("funnel").innerHTML = `全体 ${total}件(北方領土を除く)<br>− 豪雪 ${snowOut}件<br>− 家賃超過 ${rentOut}件<br>− 人口少 ${cnt("pop")}件<br>− 密度低 ${cnt("den")}件<br>`
+    + `<b>＝ 候補 ${on.length}件</b>(うち家賃データなし ${on.filter(p => p.m == null).length}件)<br>加点 3点 ${on.filter(p => score(p) === 3).length}件 / 2点 ${on.filter(p => score(p) === 2).length}件 / 1点 ${on.filter(p => score(p) === 1).length}件`;
+  const top = on.slice().sort((a, b) => score(b) - score(a) || (a.m ?? 1e9) - (b.m ?? 1e9)).slice(0, 12);
+  $("top").innerHTML = top.map(p => `<div>${p.p} ${p.n} <b>${p.m == null ? "—" : (p.m / 10000).toFixed(1) + "万"}</b> ${icons(p)}</div>`).join("");
+  drawLabels();
+}
+document.querySelectorAll("input").forEach(e => e.addEventListener("input", refresh));
+refresh();
+</script>
+</body>
+</html>
